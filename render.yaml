@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: bunker-gold-sector07
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /features
+    envVars:
+      - key: NODE_VERSION
+        value: "24.x"
