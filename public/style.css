@@ -209,3 +209,26 @@ details .grid{margin-top:12px}
 .exhibit b{font-size:clamp(17px,2vw,22px);line-height:1.35}
 .exhibit:only-child{grid-column:1/-1}
 @media(max-width:500px){.evidence .exhibit{padding:14px;gap:9px}.defense .line .flag{font-size:10px}.defense .line .flag .stripe{display:none}}
+
+/* 2.0 — room controls */
+.pad{padding:10px 14px;border:1px solid #ff85385e;border-radius:12px;background:#1a1b18}
+.pad summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font:700 19px Display,sans-serif}
+.pad summary:before{content:'▸';color:var(--hot);margin-right:10px}
+.pad[open] summary:before{content:'▾'}
+#padTime{margin-left:auto;color:var(--hot);font:700 13px Body,sans-serif}
+.padkeys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:12px 0}
+.padkeys button{min-height:44px;font-size:14px;padding:8px 4px;line-height:1.15;overflow-wrap:anywhere;border-bottom:3px solid var(--hot)}
+.padkeys button:nth-child(3n){border-bottom-color:var(--green)}
+.padkeys button:nth-child(3n+2){border-bottom-color:#ee90b9}
+.burst{position:fixed;z-index:10000;left:50%;top:26%;max-width:90vw;pointer-events:none;transform:translate(-50%,-50%) rotate(-7deg);color:#101314;background:var(--ink);border:4px solid #101314;box-shadow:6px 6px #101314,0 0 0 3px #fff;padding:9px 22px;font:700 clamp(25px,6vw,65px)/1.2 Display,sans-serif;text-align:center;width:max-content;animation:blast 1.65s both}
+@keyframes blast{0%{scale:.45;opacity:0}14%{scale:1.1;opacity:1}26%,75%{scale:1;opacity:1}100%{translate:0 -40px;opacity:0}}
+@media(prefers-reduced-motion:reduce){.burst{animation:none}}
+.diary p,.field,.exhibit,.entry,.game b{overflow-wrap:anywhere}
+.diary{border-top:3px solid var(--hot)}
+textarea{display:block;width:100%;margin-top:7px;background:#0e1313;color:var(--paper);font:500 16px/1.5 Body,sans-serif;border:1px solid var(--line);border-radius:10px;padding:12px;resize:vertical}
+textarea:focus{outline:2px solid var(--hot)}
+@media(max-width:680px){.padkeys{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.telegram body{padding:max(env(safe-area-inset-top),var(--inset-top)) max(env(safe-area-inset-right),var(--inset-right)) max(env(safe-area-inset-bottom),var(--inset-bottom)) max(env(safe-area-inset-left),var(--inset-left))}
+.telegram .shell{min-height:calc(var(--app-height,100svh) - var(--inset-top) - var(--inset-bottom))}
+.telegram dialog{max-height:calc(var(--app-height,100svh) - var(--inset-top) - var(--inset-bottom) - 24px);max-width:calc(100vw - var(--inset-left) - var(--inset-right) - 20px)}
+.telegram[data-theme=light]{--panel:#232b2c;--gray:#d0d6d3;--line:#ffffff42;--hot:#ffa362}

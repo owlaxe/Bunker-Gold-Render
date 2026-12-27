@@ -20,6 +20,121 @@ const flag=t=>'<div class="flag"><i class="stripe"></i>'+t+'</div>'
 let g,settings,invite,offset=0,sound=localStorage.sound!=='off',audio,tid,lastScreen,personal=false,hidden=false
 let roomParam=new URLSearchParams(location.search).get('room')
 const rtc=voice(socket,notice,updateMic)
+const pads=['Обоюдно 🤙','Бобр курва!','Бен: Yes','Бен: No','Бен: Ho-ho-ho','Скибиди','Я тебя могну','Фа-ватафа','Окак','Возьми телефон']
+// Short synthesized effects. Each tuple defines a frequency sweep, duration and repeat count.
+const fx=[
+ ['sine',250,920,.16,2],['sawtooth',230,56,.18,2],
+ ['triangle',270,1050,.24,1],['triangle',390,82,.32,1],
+ ['sine',245,118,.13,3],['square',620,138,.074,5],
+ ['sawtooth',88,450,.35,1],['triangle',185,1490,.069,4],
+ ['sine',860,66,.5,1],['square',780,810,.17,2]
+]
+let cooldown=0
+function pad(){
+ if(g.screen)return ''
+ return '<details class="pad" data-person="pad"><summary>Мемный пульт <span id="padTime"></span></summary><div class="padkeys">'+pads.map((x,i)=>btn('meme',x,'','',i)).join('')+'</div><p class="note">Слышит вся комната · Пауза 3 секунды</p></details>'
+}
+function padClock(){
+ const t=$('#padTime')
+ if(!t)return
+ const left=Math.max(0,Math.ceil((cooldown-Date.now())/1000))
+ t.textContent=left?left+' с':'10 звуков'
+ for(const b of document.querySelectorAll('.padkeys button'))b.disabled=!!left
+}
+setInterval(padClock,250)
+function unlockAudio(){
+ if(!sound)return
+ try{
+  audio??=new AudioContext()
+  if(audio.state==='suspended')audio.resume().catch(()=>{})
+ }catch{}
+}
+document.addEventListener('pointerdown',unlockAudio,{passive:true})
+function playPad(v){
+ if(!socket.connected||Date.now()<cooldown)return
+ cooldown=Date.now()+3000;padClock()
+ socket.timeout(4800).emit('meme',v,(err,res)=>{
+  if(err||res?.error)return notice(res?.error||'Пульт потерял связь')
+  if(res.retry<3000)cooldown=Date.now()+res.retry
+ })
+}
+socket.on('meme',index=>{
+ if(!g||!pads[index])return
+ const sticker=document.createElement('div')
+ sticker.className='burst';sticker.textContent=pads[index]
+ sticker.style.setProperty('--ink',['#ff9855','#abf099','#ffe266','#ff91b6'][index%4])
+ const parent=modal.open?modal:document.body
+ parent.querySelector('.burst')?.remove()
+ parent.append(sticker);setTimeout(()=>sticker.remove(),1700)
+ if(!sound)return
+ unlockAudio()
+ if(audio?.state!=='running')return
+ const [wave,from,to,duration,count]=fx[index]
+ for(let i=0;i<count;i++){
+  const t=audio.currentTime+.01+i*(duration+.047)
+  const osc=audio.createOscillator(),gain=audio.createGain()
+  osc.type=wave;osc.frequency.setValueAtTime(from,t)
+  osc.frequency.exponentialRampToValueAtTime(to,t+duration)
+  gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(wave==='square'?.035:.09,t+.009)
+  gain.gain.exponentialRampToValueAtTime(.0001,t+duration)
+  osc.connect(gain);gain.connect(audio.destination);osc.start(t);osc.stop(t+duration+.01)
+ }
+})
+function cardEditor(){
+ popup('Вкинуть свой прикол в колоду','<label>Категория<select id="customKind">'+[0,6,7,4,2].map(i=>'<option value="'+i+'">'+labels[i]+'</option>').join('')+'</select></label><label>Текст карты<textarea id="customText" maxlength="140" rows="3" placeholder="До 140 символов"></textarea></label><p class="note">Добавлено вами '+g.submitted+'/5. Карта участвует в случайной раздаче. Автор скрыт. Не указывайте личные данные.</p>'+btn('submitJoke','Добавить в колоду','','primary wide'),'custom')
+}
+function addJoke(button){
+ const text=$('#customText').value.trim(),index=Number($('#customKind').value)
+ if(text.length<2)return notice('Введите хотя бы два символа')
+ button.disabled=true
+ const room=g.code
+ socket.timeout(7000).emit('customCard',{index,text},(err,res)=>{
+  if(g?.code!==room||g.phase!=='lobby')return
+  button.disabled=false
+  if(err||res.error)return notice(res?.error||'Нет ответа от сервера')
+  g.submitted=res.count
+  if(button.isConnected)close()
+  render();notice('Карта в колоде · '+res.count+'/5')
+ })
+}
+const winners=()=>g.people.filter(p=>!p.out).map(p=>p.name).join(', ')
+function chronicleView(){
+ if(!g.chronicle)return ''
+ return '<section class="panel stack diary">'+flag('Месяц спустя')+'<h2>Хроника выживания</h2>'+g.chronicle.map(x=>'<p>'+esc(x)+'</p>').join('')+btn('recap','Скопировать итоги для чата','copy','wide')+'</section>'
+}
+async function copyRecap(){
+ const text=['☢ Бункер 2.0 · '+g.scene[0],'🏆 Выжили — '+winners(),'📓 Хроника выживания',...g.chronicle].join('\n\n')
+ try{await navigator.clipboard.writeText(text);notice('Итоги скопированы')}
+ catch{popup('Итоги для чата','<textarea rows="9" readonly>'+esc(text)+'</textarea>');modal.querySelector('textarea').select()}
+}
+let telegramReady=false
+function telegram(){
+ const tg=window.Telegram?.WebApp
+ if(!tg||telegramReady||(!tg.initData&&(!tg.platform||tg.platform==='unknown')))return
+ telegramReady=true
+ const root=document.documentElement
+ function fit(){
+  root.classList.add('telegram')
+  root.dataset.theme=tg.colorScheme
+  for(const side of ['top','right','bottom','left']){
+   const px=(tg.safeAreaInset?.[side]||0)+(tg.contentSafeAreaInset?.[side]||0)
+   root.style.setProperty('--inset-'+side,px+'px')
+  }
+  if(tg.viewportStableHeight)root.style.setProperty('--app-height',tg.viewportStableHeight+'px')
+  if(tg.isVersionAtLeast?.('6.9'))tg.setHeaderColor(tg.colorScheme==='light'?'#272f30':'#0c1010')
+ }
+ tg.ready();tg.expand()
+ for(const e of ['themeChanged','viewportChanged','safeAreaChanged','contentSafeAreaChanged'])tg.onEvent?.(e,fit)
+ fit()
+}
+telegram()
+if(!telegramReady&&(/(?:^|[#?&])tgWebApp(?:Data|Version|Platform|ThemeParams)=/.test(location.hash+location.search)||sessionStorage.bunkerMini==='1')){
+ sessionStorage.bunkerMini='1'
+ const script=document.createElement('script')
+ script.src=$('#telegram-sdk').content.querySelector('script').src
+ script.addEventListener('load',telegram)
+ document.head.append(script)
+}
 function notice(msg){
  const el=$('#toast')
  ;(modal.open?modal:document.body).append(el)
@@ -68,7 +183,7 @@ function footer(){
 }
 function home(){
  g=null;lastScreen='';personal=false;invite=null;rtc.reset();header()
- main.innerHTML=`<section class="home">${flag('Игра на выживание')}<h1>БУНКЕР</h1>
+ main.innerHTML=`<section class="home">${flag('Игра на выживание · 2.0')}<h1>БУНКЕР</h1>
  <p>Мест на всех не хватит. Убеди остальных,<br> что именно ты нужен в бункере.</p>
  <div class="meta"><span>${icon('users')}3–12 игроков</span><span>${icon('clock-3')}60 сек. на защиту</span></div>
  <div class="actions">${btn('setup','Создать игру','plus','primary')}${offline?btn('rules','Правила','book-open'):btn('join','Войти по коду','log-in')}</div>
@@ -103,6 +218,7 @@ function setup(){
  modal.scrollTop=scroll
 }
 modal.oninput=e=>{
+ if(modal.dataset.kind==='custom')return
  const el=e.target
  if(el.form?.id!=='setup')return
  if(el.name==='nick')settings.names[[...el.form.querySelectorAll('[name=nick]')].indexOf(el)]=el.value
@@ -167,6 +283,7 @@ socket.on('connect',()=>{
 socket.on('disconnect',()=>{rtc.reset();footer();if(g){close();main.innerHTML='<div class="game stack center"><h2>Восстанавливаем связь…</h2><p>Досье скрыто. Подождите подключения к серверу.</p></div>'}})
 socket.on('state',state=>{
  const changed=lastScreen!==state.code+'-'+state.rev
+ if(state.phase!=='lobby'&&modal.dataset.kind==='custom')close()
  g=state;offset=Date.now()-g.serverTime
  if(changed){
   if(lastScreen)beep(true)
@@ -220,6 +337,7 @@ function lobby(){
  </section><div class="line"><h3>Игроки · ${g.people.length}/${g.size}</h3><span class="note">${g.seats} ${plural(g.seats,'место','места','мест')}</span></div>
  ${g.people.map(p=>`<div class="line"><b>${esc(p.name)} ${p.id===g.me?'(вы)':''}</b><span class="${p.online?'green':'gray'}">${!p.online?'Нет связи':p.id===g.host?'Ведущий':'В сети'}</span></div>`).join('')}
  ${g.voice?(window.isSecureContext?'<p class="note">Голосовой чат включён. Микрофон управляется кнопкой сверху.</p>':'<p class="note">Браузер заблокировал микрофон на HTTP. Для голосового чата нужна ссылка HTTPS.</p>'):''}
+ ${g.screen?'':btn('custom','Вкинуть свой прикол в колоду · '+g.submitted+'/5','','wide','',g.submitted>=5?'disabled':'')}
  ${g.voice?btn('testMic','Проверить микрофон','mic','wide'):''}
  ${g.host===g.me&&g.people.length<g.size?btn('fillConfirm','Заполнить места ботами','users','wide'):''}
  ${g.host===g.me?btn('start','Начать игру','arrow-right','primary wide','',g.people.length===g.size&&g.people.every(p=>p.online)?'':'disabled'):'<p>Ведущий начнёт игру, когда все соберутся.</p>'}`
@@ -269,7 +387,7 @@ function round(){
  if(g.phase==='result')return top+'<h2>Итоги голосования</h2>'+lost+totals+control('next','Следующий раунд')+publicList()
  if(g.phase==='end')return flag('Финал · '+g.round+' '+plural(g.round,'раунд','раунда','раундов'))+'<h2>Дверь закрыта</h2>'+lost+totals+'<h3>В убежище</h3>'+chips(g.people.filter(p=>!p.out).map(p=>p.name+' · '+p.hero))+
  g.result.map((r,i)=>`<div class="panel stack"><h3 class="${r.ok?'green':'hot'}">${icon(r.ok?'check':'triangle-alert')} ${g.tasks[i]}</h3><b>${r.text}</b><p>${r.ok?'В команде':'За дверью'} — ${esc(r.who)} · ${esc(r.item)}</p></div>`).join('')+
- finalStories()+control('start','Сыграть ещё раз')+btn('leave','Главное меню','door-open')+publicList().replace('Открытые факты','Все досье')
+ chronicleView()+finalStories()+control('start','Сыграть ещё раз')+btn('leave','Главное меню','door-open')+publicList().replace('Открытые факты','Все досье')
 }
 function finalStories(){
  const ids=g.pairs||[]
@@ -298,17 +416,21 @@ function render(){
  const opened=[...main.querySelectorAll('details[open]')].map(e=>e.dataset.person)
  header()
  main.innerHTML='<section class="game stack '+(g.phase==='lobby'||g.local&&g.turn&&!g.viewer?'narrow':'')+'">'+
- (g.voice?'<div id="speakers" class="row wrap" hidden></div>':'')+(g.screen?shared():g.phase==='lobby'?lobby():round())+'</section>'
+ (g.voice?'<div id="speakers" class="row wrap" hidden></div>':'')+pad()+(g.screen?shared():g.phase==='lobby'?lobby():round())+'</section>'
  for(const el of main.querySelectorAll('details'))el.open=opened.includes(el.dataset.person)
- clock()
+ padClock();clock()
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button')
  if(!el)return
  const a=el.dataset.a,v=Number(el.dataset.v)
- if(!['sound','testMic','record'].includes(a))beep()
+ if(!['sound','testMic','record','meme'].includes(a))beep()
  if(!a)return
  switch(a){
+  case 'meme':return playPad(v)
+  case 'custom':return cardEditor()
+  case 'submitJoke':return addJoke(el)
+  case 'recap':return copyRecap()
   case 'record':return
   case 'testMic':if(rtc.live())await rtc.toggle();clearTest=micCheck(modal,popup,btn);return
   case 'practice':return send('create',null,{practice:true,local:false,level:1,size:4,seats:2,time:90,voice:false,names:['Вы']})
