@@ -4,7 +4,7 @@ const b=await chromium.launch({channel:'msedge',headless:true,args:['--use-fake-
 const errors=[]
 const url=process.env.URL||'http://127.0.0.1:3096/'
 async function tab(width,suffix=''){
- const p=await b.newPage({viewport:{width,height:844},permissions:['microphone']})
+ const p=await b.newPage({viewport:{width,height:844},permissions:['microphone','clipboard-read','clipboard-write']})
  p.setDefaultTimeout(process.env.URL?25000:5000)
  p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
  p.on('console',m=>{if(m.type()==='error')console.log(m.text())})
@@ -22,6 +22,13 @@ const submit=p=>p.locator('form button.primary').click()
 const pick=async(p,i)=>{await p.locator('[data-a=pick]').nth(i).click();await action(p,'reveal')}
 const vote=async(p,i=0)=>{await p.locator('[data-a=selectVote]').nth(i).click();await action(p,'vote')}
 try{
+ const mini=await b.newPage({viewport:{width:360,height:720}})
+ await mini.route('https://telegram.org/js/telegram-web-app.js',route=>route.fulfill({contentType:'text/javascript',body:"window.Telegram={WebApp:{platform:'android',colorScheme:'light',safeAreaInset:{top:15},contentSafeAreaInset:{top:20},ready(){this.readyCalled=true},expand(){this.expanded=true}}}"}))
+ await mini.goto(url+'#tgWebAppVersion=8.0&tgWebAppPlatform=android')
+ await mini.waitForSelector('html.telegram')
+ assert(await mini.evaluate(()=>Telegram.WebApp.readyCalled&&Telegram.WebApp.expanded&&getComputedStyle(document.body).paddingTop==='35px'))
+ await mini.close()
+ console.log('Telegram simulation OK')
  const p=await tab(375)
  await action(p,'setup');await p.locator('[data-a=local]').last().click();await p.locator('[data-a=mode]').last().click()
  await p.selectOption('[name=size]','3')
@@ -46,6 +53,9 @@ try{
  for(let i=0;i<3;i++){await action(p,'open');await vote(p)}
  await p.waitForSelector('[data-a=start]')
  await shot(p,'final')
+ assert.equal(await p.locator('.diary p').count(),3)
+ await action(p,'recap')
+ assert.match(await p.evaluate(()=>navigator.clipboard.readText()),/Хроника выживания/)
  await action(p,'start');await action(p,'begin')
  await action(p,'leave');await action(p,'exit')
  console.log('local complete')
@@ -62,6 +72,17 @@ try{
  await p.fill('[name=code]',code);await p.fill('[name=nick]','Вера');await submit(p)
  await a.waitForSelector('[data-a=start]:enabled')
  await shot(a,'lobby')
+ await action(c,'custom')
+ await c.selectOption('#customKind','6')
+ await c.fill('#customText','Тестовый поп-ит <b>проверка</b>')
+ await action(c,'submitJoke')
+ await c.locator('[data-a=custom]').filter({hasText:'1/5'}).waitFor()
+ await c.locator('.pad summary').click()
+ assert.equal(await c.locator('.padkeys button').count(),10)
+ await action(c,'meme')
+ await Promise.all([a,c,p,screen].map(t=>t.locator('.burst').waitFor({timeout:3000})))
+ assert(await c.locator('[data-a=meme]').first().isDisabled())
+ console.log('Private card, soundpad, viewer, clipboard OK')
  await action(a,'mic')
  await a.waitForSelector('#mic.live')
  await c.waitForSelector('#speakers:not([hidden])',{timeout:10000})
