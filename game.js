@@ -49,9 +49,59 @@ export function botMove(g){
  }
  return false
 }
+// Private lobby submissions never enter the room view.
+export function submitCard(g,p,data){
+ check(g.phase==='lobby'&&!p.bot&&g.people.includes(p),'Приём карт закрыт')
+ check([0,2,4,6,7].includes(data?.index)&&typeof data.text==='string','Проверьте категорию и текст')
+ const text=data.text.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').replace(/\s+/g,' ').trim()
+ check(text.length>=2&&text.length<=140,'Нужно от 2 до 140 символов')
+ const cards=p.submissions??=[]
+ check(cards.length<5,'До пяти карт от игрока')
+ check(!g.people.some(q=>q.submissions?.some(c=>c.text.toLowerCase()===text.toLowerCase())),'Такая карта уже есть')
+ cards.push({index:data.index,text})
+ return cards.length
+}
+function blend(g,cards){
+ const pool=g.people.flatMap(p=>p.submissions||[])
+ for(const index of [0,2,4,6,7]){
+  const custom=mix(pool.filter(c=>c.index===index))
+  if(!custom.length)continue
+  // Each submitted card and each base card gets one ticket per category.
+  const available=cards.filter(c=>index!==7||c.part===undefined)
+  const tickets=mix([...available.map(()=>null),...custom]).slice(0,available.length)
+  const targets=mix(available)
+  tickets.forEach((card,i)=>{
+   if(!card)return
+   const c=targets[i]
+   const tool=index===6?' · '+c.fields[6].split(' · ').at(-1):''
+   const skill=index===4&&c.extra!=null?(c.extra?'Радиоспорт':'Ремонт техники')+' · ':''
+   c.fields[index]=skill+card.text+tool
+  })
+ }
+}
+function chronicle(g){
+ const team=alive(g)
+ const fixed=team.some(p=>p.card.role===0||p.card.extra===0)
+ const radio=team.some(p=>p.card.role===1||p.card.extra===1)
+ const records=team.map((p,i)=>{
+  const [job,,health,,,,bag]=p.card.fields
+  const ability=p.variant||({swap:'Обмен',audit:'Проверка',peek:'Разведка',pitch:'Рассекречивание',double:'Двойной аргумент'})[p.power]
+  const intro=['Первую смену берёт','За порядок отвечает','Ночной пост принимает','На подмену выходит'][i%4]
+  const secret=p.spent?'в ход пошло':'на чёрный день осталось'
+  const detail='«'+ability+'»'
+  if(i%3===1)return 'Затем '+p.name+' («'+job+'») приносит «'+bag+'». После записи «'+health+'» дежурные просят второе мнение. В ответ получают справку, что '+secret+' '+detail+'.'
+  if(i%3===2)return 'К утру '+p.name+' берёт на себя ремонт. В графе «квалификация» стоит «'+job+'», в графе «запчасти» — «'+bag+'». Пометка «'+health+'» объясняет, почему '+secret+' '+detail+'.'
+  return intro+' '+p.name+' («'+job+'»). Из сумки появляется «'+bag+'». В медкарте — «'+health+'», так что вместо плана Б '+secret+' '+detail+'.'
+ })
+ const twist=['На двадцать девятый день Педро остановился. Все впервые услышали, что скрипел вовсе не генератор.','Бен случайно включил громкую связь. Снаружи спросили, кто там так тяжело дышит. Виновным назначили насос.','Камерамен наконец выключил запись. Первые три минуты выложили как инструкцию по выживанию. Остальные 29 дней и 23 часа выкупили супруги участников.'][Number(g.code||0)%3]
+ const where='Месяц спустя после катастрофы «'+g.scene[0]+'» '+(g.level?twist:'восстановили журнал смен. '+team.length+' из '+g.size+' участников прошли через шлюз.')
+ const end=g.level?(fixed?'Педро снова крутит генератор. С появлением света выяснилось, что на верхней койке всю неделю ночевал не тот человек.':'Генератор так и не завёлся. В темноте все договорились считать произошедшее на верхней койке ошибкой навигации.')+' '+(radio?'Бен принял сигнал бедствия. На вопрос, осталась ли запись, он впервые уверенно ответил «Yes».':'До Бена не дозвонились. Зато в журнале дежурств появилась графа «Кто такой, откуда?».'):(fixed?'Ремонтная смена сохранила запасы.':'Из-за потери запасов пришлось сократить порции.')+' '+(radio?'Координаты подтвердили спасатели.':'Группа продолжает ждать связи.')
+ return [where,records.join(' '),end]
+}
 function start(g){
  check(g.people.length===g.size&&g.people.every(p=>p.online),'Дождитесь всех игроков')
  const d=deal(g.size,g.level)
+ blend(g,d.cards);g.chronicle=null
  Object.assign(g,{version:3,turn:null,private:false,scene:d.scene,tasks:d.tasks,phase:'brief',round:1,tally:null,eliminated:null,tie:null,deadline:null,history:[],lastFact:null,played:[],draw:false})
  g.people.forEach((p,i)=>Object.assign(p,{card:d.cards[i],open:[],out:false}))
  assignPowers(g,mix)
@@ -119,6 +169,7 @@ function tally(g){
  g.draw=tied.length>1
  g.history.push({name:lost.name,top,draw:g.draw})
  g.phase=alive(g).length===g.seats?'end':'result'
+ if(g.phase==='end')g.chronicle=chronicle(g)
 }
 export function act(g,actor,{type,value,rev}){
  const host=g.host===actor
@@ -192,7 +243,7 @@ export function view(g,id){
   const helper=p??g.people.find(p=>p.card.role===i)
   return {ok:!!p,text:g.tasks[2+2*i+Number(!p)],who:helper.name,item:helper.card.extra===i?helper.card.fields[4]:helper.card.fields[6].split(' · ').at(-1)}
  }):null
- return {code,local,host,phase,level,size,seats,voice:voice&&!!me,time,round,turn,rev,scene:scene?.slice(0,6),deadline,eliminated,tie,history,draw,people,result,
+ return {chronicle:g.chronicle,submitted:phase==='lobby'?(me?.submissions?.length||0):undefined,code,local,host,phase,level,size,seats,voice:voice&&!!me,time,round,turn,rev,scene:scene?.slice(0,6),deadline,eliminated,tie,history,draw,people,result,
   pairs:phase==='end'?g.people.filter(p=>Number.isInteger(p.card.part)).sort((a,b)=>a.card.part-b.card.part).map(p=>p.id):undefined,
   practice:!!g.practice,screen:id===0,me:id,viewer,played:g.played||[],effects:g.effects||[],power:privatePower(g,g.people.find(p=>p.id===viewer)),lastFact:g.lastFact,serverTime:Date.now(),tasks:g.tasks?.slice(0,2),
   tally:['result','tie','end'].includes(phase)?g.tally:null,

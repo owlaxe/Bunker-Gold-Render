@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {networkInterfaces} from 'node:os'
 import {Server} from 'socket.io'
 import QRCode from 'qrcode'
-import {create,add,act,view,check,botMove,expire} from './game.js'
+import {create,add,act,view,check,botMove,expire,submitCard} from './game.js'
 
 const types={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',png:'image/png',woff2:'font/woff2',svg:'image/svg+xml'}
 const port=Number(process.env.PORT||3078)
@@ -16,8 +16,9 @@ const http=createServer(async(req,res)=>{
   const path=req.url.split('?')[0]
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Referrer-Policy','no-referrer')
-  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
-  if(path==='/features'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({powers:true,bots:true}))}
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://telegram.org/js/telegram-web-app.js; connect-src 'self' ws: wss:; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+  if(path==='/health'){res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});return res.end('OK')}
+  if(path==='/features'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({powers:true,bots:true,version:'2.0'}))}
   if(path==='/invite'){
    const code=new URL(req.url,'http://localhost').searchParams.get('code')
    check(/^\d{6}$/.test(code))
@@ -87,6 +88,23 @@ io.on('connection',s=>{
  }
  s.on('disconnect',()=>{clearInterval(reset);leave()})
  s.on('leave',()=>{if(screen){s.leave('screen-'+screen);screen=null}leave(true)})
+ s.on('customCard',(data,ack)=>{
+  if(typeof ack!=='function')return
+  try{
+   check(g&&p?.sid===s.id,'Войдите в лобби')
+   ack({count:submitCard(g,p,data)})
+  }catch(e){ack({error:e.message})}
+ })
+ s.on('meme',(index,ack)=>{
+  if(typeof ack!=='function')return
+  if(!g||p?.sid!==s.id||!Number.isInteger(index)||index<0||index>=10)return ack({error:'Недоступно'})
+  const now=Date.now()
+  if(p.nextMeme>now)return ack({retry:p.nextMeme-now})
+  p.nextMeme=now+3000
+  for(const q of g.people)if(q.sid)io.to(q.sid).emit('meme',index)
+  if(!g.local)io.to('screen-'+g.code).emit('meme',index)
+  ack({retry:3000})
+ })
  s.on('signal',message=>{
   const {to,data}=message||{}
   if(g?.voice&&p.sid===s.id&&g.people.some(x=>x.sid&&x.sid===to))io.to(to).emit('signal',{from:s.id,data})
