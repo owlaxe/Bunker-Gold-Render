@@ -17,6 +17,7 @@ const lan=process.env.LAN_IP||localIPs.find(ip=>ip.startsWith('192.168.'))||(loc
 const rooms=new Map()
 const http=createServer(async(req,res)=>{
  try{
+  res.setHeader('Cache-Control','no-store')
   const path=req.url.split('?')[0]
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Referrer-Policy','no-referrer')
@@ -117,7 +118,7 @@ io.on('connection',s=>{
   const now=Date.now()
   if(p.nextMeme>now)return ack({retry:p.nextMeme-now})
   p.nextMeme=now+3000
-  for(const q of g.people)if(q.sid)io.to(q.sid).emit('meme',index)
+  for(const q of g.people)if(q.sid)io.to(q.sid).emit('meme',index,...(q.sid===s.id?['self']:[]))
   if(!g.local)io.to('screen-'+g.code).emit('meme',index)
   ack({retry:3000})
  })
