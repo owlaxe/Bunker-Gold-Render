@@ -4,19 +4,13 @@ import icons from './icons.js'
 import {voice} from './voice.js'
 const $=s=>document.querySelector(s)
 const offline=location.protocol==='file:'
-const tracks=[]
-const capability=offline?Promise.resolve(true):fetch('/features').then(async r=>{
- if(!r.ok)return false
- const {sounds=[]}=await r.json()
- sounds.forEach((file,i)=>{
-  if(!file)return
-  const clip=new Audio('/'+file)
-  clip.volume=0.9
-  tracks[i]=clip
- })
- padClock()
- return true
-}).catch(()=>false)
+const tracks=offline?[]:'oboyudno bobr ben_yes ben_no ben_hoho skibidi mognu fawatafa okak telefon'.split(' ').map(name=>{
+ const clip=new Audio('/sounds/'+name+'.mp3?v=3')
+ clip.volume=0.9
+ clip.preload='auto'
+ return clip
+})
+const capability=offline?Promise.resolve(true):fetch('/features',{cache:'no-store'}).then(r=>r.ok).catch(()=>false)
 const enhancements=()=>conditions(g,{btn,icon,esc,labels,name,popup,send})
 const socket=io({transports:["websocket","polling"],tryAllTransports:true}), modal=$('#modal'), main=$('#main')
 const labels=['Профессия','Биология','Здоровье','Характер','Хобби','Фобия','Багаж','Факт']
@@ -29,45 +23,64 @@ const btn=(a,t,i='',cls='',v='',extra='')=>`<button type="button" class="${cls}"
 const simple=(a,i,title)=>btn(a,'',i,'icon','',`title="${title}" aria-label="${title}"`)
 const go=(a,t,i='arrow-right')=>btn(a,t,i,'primary wide')
 const flag=t=>'<div class="flag"><i class="stripe"></i>'+t+'</div>'
-let g,settings,invite,offset=0,sound=localStorage.sound!=='off',audio,tid,lastScreen,personal=false,hidden=false
+let g,settings,invite,offset=0,sound=localStorage.sound!=='off',tid,lastScreen,personal=false,hidden=false
 let roomParam=new URLSearchParams(location.search).get('room')
 const rtc=voice(socket,notice,updateMic)
 const pads=['Обоюдно 🤙','Бобр курва!','Бен: Yes','Бен: No','Бен: Ho-ho-ho','Скибиди','Я тебя могну','Фа-ватафа','Окак','Возьми телефон']
 let cooldown=0
 function pad(){
  if(g.screen)return ''
- return '<details class="pad" data-person="pad"><summary>Мемный пульт <span id="padTime"></span></summary><div class="padkeys">'+pads.map((x,i)=>btn('meme',x,'','',i)).join('')+'</div><p class="note">🔊 Со звуком · Остальные только стикеры · Пауза 3 секунды</p></details>'
+ return '<details class="pad" data-person="pad"><summary>Мемный пульт <span id="padTime"></span></summary><div class="padkeys">'+pads.map((x,i)=>btn('meme',x,'','',i)).join('')+'</div><p class="note">MP3 · Пауза 3 секунды</p><div class="line">'+btn('padTest','Проверить звук · Бен','volume-2')+'<span class="note" id="padStatus"></span></div></details>'
 }
 function padClock(){
  const t=$('#padTime')
  if(!t)return
  const left=Math.max(0,Math.ceil((cooldown-Date.now())/1000))
- t.textContent=left?left+' с':'10 реакций'
+ t.textContent=left?left+' с':sound?'10 MP3':'Звук выключен'
+ const status=$('#padStatus')
+ if(status)status.textContent=sound?padStatus:'Звук выключен на этом устройстве'
  for(const b of document.querySelectorAll('.padkeys button')){
   b.disabled=!!left
   const i=b.dataset.v
-  const label=(tracks[i]?'🔊 ':'')+pads[i]
+  const label=(sound?'🔊 ':'🔇 ')+pads[i]
   if(b.textContent!==label)b.textContent=label
  }
 }
 setInterval(padClock,250)
-function unlockAudio(){
- if(!sound)return
- try{
-  audio??=new AudioContext()
-  if(audio.state==='suspended')audio.resume().catch(()=>{})
- }catch{}
+let padStatus='Проверку слышите только вы'
+function setSound(enabled){
+ sound=enabled
+ if(!sound)tracks.forEach(clip=>clip.pause())
+ localStorage.sound=sound?'on':'off'
+ header()
+ padClock()
 }
-document.addEventListener('pointerdown',unlockAudio,{passive:true})
+function playClip(i){
+ const clip=tracks[i]
+ if(!sound||!clip)return
+ if(clip.error)clip.load()
+ clip.currentTime=0
+ clip.play().then(()=>{
+  padStatus='▶ '+pads[i]
+  padClock()
+ }).catch(err=>{
+  if(err.name==='AbortError')return
+  padStatus=err.name==='NotAllowedError'?'Нажмите «Проверить звук»':'Не удалось загрузить MP3. Повторите проверку'
+  padClock()
+  notice(padStatus)
+ })
+}
 function playPad(v){
  if(!socket.connected||Date.now()<cooldown)return
+ if(!sound)return notice('Звук выключен. Нажмите «Проверить звук», чтобы включить его')
+ playClip(v)
  cooldown=Date.now()+3000;padClock()
  socket.timeout(4800).emit('meme',v,(err,res)=>{
   if(err||res?.error)return notice(res?.error||'Пульт потерял связь')
   if(res.retry<3000)cooldown=Date.now()+res.retry
  })
 }
-socket.on('meme',index=>{
+socket.on('meme',(index,source)=>{
  if(!g||!pads[index])return
  const sticker=document.createElement('div')
  sticker.className='burst';sticker.textContent=pads[index]
@@ -75,13 +88,7 @@ socket.on('meme',index=>{
  const parent=modal.open?modal:document.body
  parent.querySelector('.burst')?.remove()
  parent.append(sticker);setTimeout(()=>sticker.remove(),1700)
- const clip=tracks[index]
- if(!sound||!clip)return
- clip.currentTime=0
- clip.play().catch(err=>{
-  if(err.name==='AbortError')return
-  notice(err.name==='NotAllowedError'?'Коснитесь экрана, чтобы разрешить звук':'Не удалось воспроизвести запись')
- })
+ if(source!=='self')playClip(index)
 })
 function cardEditor(){
  popup('Вкинуть свой прикол в колоду','<label>Категория<select id="customKind">'+[0,6,7,4,2].map(i=>'<option value="'+i+'">'+labels[i]+'</option>').join('')+'</select></label><label>Текст карты<textarea id="customText" maxlength="140" rows="3" placeholder="До 140 символов"></textarea></label><p class="note">Добавлено вами '+g.submitted+'/5. Карта участвует в случайной раздаче. Автор скрыт. Не указывайте личные данные.</p>'+btn('submitJoke','Добавить в колоду','','primary wide'),'custom')
@@ -142,16 +149,6 @@ function notice(msg){
  const el=$('#toast')
  ;(modal.open?modal:document.body).append(el)
  el.textContent=msg;clearTimeout(tid);tid=setTimeout(()=>el.textContent='',6800)
-}
-function beep(up=false){
- if(!sound||!window.AudioContext)return
- try{
-  audio??=new AudioContext()
-  const t=audio.currentTime,osc=audio.createOscillator(),gain=audio.createGain()
-  osc.frequency.value=up?660:330
-  gain.gain.setValueAtTime(.035,t);gain.gain.exponentialRampToValueAtTime(.0001,t+.14)
-  osc.connect(gain);gain.connect(audio.destination);osc.start();osc.stop(t+.15)
- }catch{}
 }
 let clearTest
 function close(){waiting?.();clearTest?.();clearTest=null;document.body.append($('#toast'));modal.close();modal.innerHTML=''}
@@ -289,7 +286,6 @@ socket.on('state',state=>{
  if(state.phase!=='lobby'&&modal.dataset.kind==='custom')close()
  g=state;offset=Date.now()-g.serverTime
  if(changed){
-  if(lastScreen)beep(true)
   lastScreen=g.code+'-'+g.rev;personal=false;hidden=false
   if(modal.dataset.kind==='confirm'||g.phase==='defense'&&modal.open)close()
   window.scrollTo(0,0)
@@ -427,7 +423,6 @@ document.addEventListener('click',async e=>{
  const el=e.target.closest('button')
  if(!el)return
  const a=el.dataset.a,v=Number(el.dataset.v)
- if(!['sound','testMic','record','meme'].includes(a))beep()
  if(!a)return
  switch(a){
   case 'meme':return playPad(v)
@@ -440,7 +435,8 @@ document.addEventListener('click',async e=>{
   case 'fillConfirm':return popup('Добавить ботов?', '<p>Свободные места займут боты. Они сами откроют карты и проголосуют. После старта подключить новых игроков нельзя.</p>'+go('fill','Заполнить и начать','users'),'confirm')
   case 'rules':return rules()
   case 'close':return close()
-  case 'sound':sound=!sound;if(!sound)tracks.forEach(clip=>clip.pause());localStorage.sound=sound?'on':'off';header();beep();return
+  case 'sound':return setSound(!sound)
+  case 'padTest':if(!sound)setSound(true);return playClip(4)
   case 'powerMenu':return enhancements().menu()
   case 'powerSelect':return enhancements().confirm(v)
   case 'powerApply':return enhancements().apply(v)
