@@ -4,7 +4,19 @@ import icons from './icons.js'
 import {voice} from './voice.js'
 const $=s=>document.querySelector(s)
 const offline=location.protocol==='file:'
-const capability=offline?Promise.resolve(true):fetch('/features').then(r=>r.ok).catch(()=>false)
+const tracks=[]
+const capability=offline?Promise.resolve(true):fetch('/features').then(async r=>{
+ if(!r.ok)return false
+ const {sounds=[]}=await r.json()
+ sounds.forEach((file,i)=>{
+  if(!file)return
+  const clip=new Audio('/'+file)
+  clip.volume=0.9
+  tracks[i]=clip
+ })
+ padClock()
+ return true
+}).catch(()=>false)
 const enhancements=()=>conditions(g,{btn,icon,esc,labels,name,popup,send})
 const socket=io({transports:["websocket","polling"],tryAllTransports:true}), modal=$('#modal'), main=$('#main')
 const labels=['Профессия','Биология','Здоровье','Характер','Хобби','Фобия','Багаж','Факт']
@@ -21,25 +33,22 @@ let g,settings,invite,offset=0,sound=localStorage.sound!=='off',audio,tid,lastSc
 let roomParam=new URLSearchParams(location.search).get('room')
 const rtc=voice(socket,notice,updateMic)
 const pads=['Обоюдно 🤙','Бобр курва!','Бен: Yes','Бен: No','Бен: Ho-ho-ho','Скибиди','Я тебя могну','Фа-ватафа','Окак','Возьми телефон']
-// Short synthesized effects. Each tuple defines a frequency sweep, duration and repeat count.
-const fx=[
- ['sine',250,920,.16,2],['sawtooth',230,56,.18,2],
- ['triangle',270,1050,.24,1],['triangle',390,82,.32,1],
- ['sine',245,118,.13,3],['square',620,138,.074,5],
- ['sawtooth',88,450,.35,1],['triangle',185,1490,.069,4],
- ['sine',860,66,.5,1],['square',780,810,.17,2]
-]
 let cooldown=0
 function pad(){
  if(g.screen)return ''
- return '<details class="pad" data-person="pad"><summary>Мемный пульт <span id="padTime"></span></summary><div class="padkeys">'+pads.map((x,i)=>btn('meme',x,'','',i)).join('')+'</div><p class="note">Слышит вся комната · Пауза 3 секунды</p></details>'
+ return '<details class="pad" data-person="pad"><summary>Мемный пульт <span id="padTime"></span></summary><div class="padkeys">'+pads.map((x,i)=>btn('meme',x,'','',i)).join('')+'</div><p class="note">🔊 Со звуком · Остальные только стикеры · Пауза 3 секунды</p></details>'
 }
 function padClock(){
  const t=$('#padTime')
  if(!t)return
  const left=Math.max(0,Math.ceil((cooldown-Date.now())/1000))
- t.textContent=left?left+' с':'10 звуков'
- for(const b of document.querySelectorAll('.padkeys button'))b.disabled=!!left
+ t.textContent=left?left+' с':'10 реакций'
+ for(const b of document.querySelectorAll('.padkeys button')){
+  b.disabled=!!left
+  const i=b.dataset.v
+  const label=(tracks[i]?'🔊 ':'')+pads[i]
+  if(b.textContent!==label)b.textContent=label
+ }
 }
 setInterval(padClock,250)
 function unlockAudio(){
@@ -66,19 +75,13 @@ socket.on('meme',index=>{
  const parent=modal.open?modal:document.body
  parent.querySelector('.burst')?.remove()
  parent.append(sticker);setTimeout(()=>sticker.remove(),1700)
- if(!sound)return
- unlockAudio()
- if(audio?.state!=='running')return
- const [wave,from,to,duration,count]=fx[index]
- for(let i=0;i<count;i++){
-  const t=audio.currentTime+.01+i*(duration+.047)
-  const osc=audio.createOscillator(),gain=audio.createGain()
-  osc.type=wave;osc.frequency.setValueAtTime(from,t)
-  osc.frequency.exponentialRampToValueAtTime(to,t+duration)
-  gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(wave==='square'?.035:.09,t+.009)
-  gain.gain.exponentialRampToValueAtTime(.0001,t+duration)
-  osc.connect(gain);gain.connect(audio.destination);osc.start(t);osc.stop(t+duration+.01)
- }
+ const clip=tracks[index]
+ if(!sound||!clip)return
+ clip.currentTime=0
+ clip.play().catch(err=>{
+  if(err.name==='AbortError')return
+  notice(err.name==='NotAllowedError'?'Коснитесь экрана, чтобы разрешить звук':'Не удалось воспроизвести запись')
+ })
 })
 function cardEditor(){
  popup('Вкинуть свой прикол в колоду','<label>Категория<select id="customKind">'+[0,6,7,4,2].map(i=>'<option value="'+i+'">'+labels[i]+'</option>').join('')+'</select></label><label>Текст карты<textarea id="customText" maxlength="140" rows="3" placeholder="До 140 символов"></textarea></label><p class="note">Добавлено вами '+g.submitted+'/5. Карта участвует в случайной раздаче. Автор скрыт. Не указывайте личные данные.</p>'+btn('submitJoke','Добавить в колоду','','primary wide'),'custom')
@@ -437,7 +440,7 @@ document.addEventListener('click',async e=>{
   case 'fillConfirm':return popup('Добавить ботов?', '<p>Свободные места займут боты. Они сами откроют карты и проголосуют. После старта подключить новых игроков нельзя.</p>'+go('fill','Заполнить и начать','users'),'confirm')
   case 'rules':return rules()
   case 'close':return close()
-  case 'sound':sound=!sound;localStorage.sound=sound?'on':'off';header();beep();return
+  case 'sound':sound=!sound;if(!sound)tracks.forEach(clip=>clip.pause());localStorage.sound=sound?'on':'off';header();beep();return
   case 'powerMenu':return enhancements().menu()
   case 'powerSelect':return enhancements().confirm(v)
   case 'powerApply':return enhancements().apply(v)
